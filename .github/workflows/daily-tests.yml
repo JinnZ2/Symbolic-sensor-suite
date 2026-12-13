@@ -1,0 +1,45 @@
+# Daily baseline test run across Python versions. Reports pass/fail; fixes nothing.
+# Stdlib only: no installs. Runs every test_*.py function outside legacy/.
+name: Daily tests
+on:
+  schedule:
+    - cron: "0 11 * * *"   # daily, 05:00 CST
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/daily-tests.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.13", "3.x"]   # 3.x = newest stable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python --version
+      - name: Run test_*.py functions (stdlib runner)
+        run: |
+          python - <<'EOF'
+          import importlib.util, pathlib, sys, traceback
+          root = pathlib.Path('.').resolve(); sys.path.insert(0, str(root))
+          files = sorted(p for p in root.rglob('test_*.py') if 'legacy' not in p.parts)
+          passed = failed = 0
+          for f in files:
+              spec = importlib.util.spec_from_file_location(f.stem, f)
+              mod = importlib.util.module_from_spec(spec)
+              try:
+                  spec.loader.exec_module(mod)
+              except Exception:
+                  failed += 1; print('IMPORT FAIL', f.relative_to(root)); traceback.print_exc(); continue
+              for name in sorted(n for n in dir(mod) if n.startswith('test_') and callable(getattr(mod, n))):
+                  try:
+                      getattr(mod, name)(); passed += 1; print('PASS', f.relative_to(root), name)
+                  except Exception:
+                      failed += 1; print('FAIL', f.relative_to(root), name); traceback.print_exc()
+          print(f'{passed} passed, {failed} failed, python {sys.version.split()[0]}')
+          sys.exit(1 if failed or not passed else 0)
+          EOF
